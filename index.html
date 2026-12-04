@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Live Language Bridge</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 640px; margin: auto; padding: 1rem; background: #111; color: #eee; }
+  select, button { font-size: 1.1rem; padding: .5rem; margin: .2rem 0; }
+  .row { display: flex; gap: .5rem; align-items: end; }
+  .row label { flex: 1; display: flex; flex-direction: column; }
+  #go { width: 100%; font-size: 1.4rem; background: #2a7; color: #fff; border: 0; border-radius: 8px; margin-top: 1rem; }
+  #go.on { background: #c33; }
+  #live { color: #888; min-height: 1.5em; font-style: italic; }
+  .line { border-bottom: 1px solid #333; padding: .6rem 0; }
+  .src { color: #999; font-size: .9rem; }
+  .dst { font-size: 1.3rem; }
+</style>
+</head>
+<body>
+<h2>Live Language Bridge</h2>
+<div class="row">
+  <label>They speak <select id="from"></select></label>
+  <button id="swap" aria-label="Swap languages">⇄</button>
+  <label>I hear <select id="to"></select></label>
+</div>
+<label><input type="checkbox" id="voice" checked> Speak translation aloud (earbuds)</label>
+<button id="go">Start listening</button>
+<p id="live" aria-live="polite"></p>
+<div id="log"></div>
+
+<script>
+const LANGS = {
+  te: ['Telugu', 'te-IN'], ta: ['Tamil', 'ta-IN'], kn: ['Kannada', 'kn-IN'],
+  ml: ['Malayalam', 'ml-IN'], hi: ['Hindi', 'hi-IN'], en: ['English', 'en-IN'],
+};
+const $ = id => document.getElementById(id);
+for (const [code, [name]] of Object.entries(LANGS)) {
+  $('from').add(new Option(name, code));
+  $('to').add(new Option(name, code));
+}
+$('from').value = 'te';
+$('to').value = 'hi';
+
+// Free Google Translate web endpoint, no key. ponytail: unofficial, may rate-limit; swap for a paid API if it does.
+async function translate(text, sl, tl) {
+  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${sl}&tl=${tl}&dt=t&q=${encodeURIComponent(text)}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('Translate failed: ' + res.status);
+  return (await res.json())[0].map(part => part[0]).join('');
+}
+
+function speak(text, lang) {
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = LANGS[lang][1];
+  speechSynthesis.speak(u);
+}
+
+async function handle(text) {
+  if (!text.trim()) return;
+  const sl = $('from').value, tl = $('to').value;
+  const div = document.createElement('div');
+  div.className = 'line';
+  div.innerHTML = '<div class="src"></div><div class="dst">…</div>';
+  div.querySelector('.src').textContent = text;
+  $('log').prepend(div);
+  try {
+    const out = await translate(text, sl, tl);
+    div.querySelector('.dst').textContent = out;
+    if ($('voice').checked) speak(out, tl);
+  } catch (e) {
+    div.querySelector('.dst').textContent = '⚠ ' + e.message;
+  }
+}
+
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, listening = false;
+
+function start() {
+  rec = new SR();
+  rec.lang = LANGS[$('from').value][1];
+  rec.continuous = true;
+  rec.interimResults = true;
+  rec.onresult = e => {
+    let interim = '';
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const r = e.results[i];
+      if (r.isFinal) handle(r[0].transcript);
+      else interim += r[0].transcript;
+    }
+    $('live').textContent = interim;
+  };
+  rec.onerror = e => {
+    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+      stop();
+      alert('Microphone blocked. Allow mic access and try again.');
+    }
+  };
+  rec.onend = () => { if (listening) rec.start(); }; // Chrome stops after silence; keep going
+  rec.start();
+}
+
+function stop() {
+  listening = false;
+  if (rec) rec.abort();
+  $('go').textContent = 'Start listening';
+  $('go').classList.remove('on');
+  $('live').textContent = '';
+}
+
+$('go').onclick = () => {
+  if (!SR) return alert('Speech recognition needs Chrome (Android or desktop).');
+  if (listening) return stop();
+  listening = true;
+  $('go').textContent = 'Stop';
+  $('go').classList.add('on');
+  start();
+};
+
+// Swap = reply mode: you speak Hindi, they hear Telugu.
+function restartIfListening() {
+  if (!listening) return;
+  rec.onend = null;
+  rec.abort();
+  start();
+}
+$('swap').onclick = () => {
+  [$('from').value, $('to').value] = [$('to').value, $('from').value];
+  restartIfListening();
+};
+$('from').onchange = restartIfListening;
+</script>
+</body>
+</html>
