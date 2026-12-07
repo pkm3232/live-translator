@@ -42,12 +42,33 @@ for (const [code, [name]] of Object.entries(LANGS)) {
 $('from').value = 'te';
 $('to').value = 'hi';
 
-// Free Google Translate web endpoint, no key. ponytail: unofficial, may rate-limit; swap for a paid API if it does.
-async function translate(text, sl, tl) {
+// Free Google Translate web endpoint, no key. Unofficial: when it rate-limits or is blocked,
+// the browser only reports "Failed to fetch", so fall back to MyMemory (free, ~5000 chars/day).
+async function google(text, sl, tl) {
   const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${sl}&tl=${tl}&dt=t&q=${encodeURIComponent(text)}`;
   const res = await fetch(url);
-  if (!res.ok) throw new Error('Translate failed: ' + res.status);
+  if (!res.ok) throw new Error('Google ' + res.status);
   return (await res.json())[0].map(part => part[0]).join('');
+}
+
+async function myMemory(text, sl, tl) {
+  const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${sl}|${tl}`;
+  const res = await fetch(url);
+  const j = await res.json();
+  if (j.responseStatus != 200) throw new Error('MyMemory ' + j.responseStatus + ' ' + j.responseDetails);
+  return j.responseData.translatedText;
+}
+
+async function translate(text, sl, tl) {
+  try {
+    return await google(text, sl, tl);
+  } catch (e1) {
+    try {
+      return await myMemory(text, sl, tl);
+    } catch (e2) {
+      throw new Error(`Translation failed (${e1.message}; ${e2.message}). Check the phone's internet.`);
+    }
+  }
 }
 
 function speak(text, lang) {
